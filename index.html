@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Options Cross Scanner — Delta vs Bybit</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: #0b0f14; color: #e2e8f0; padding: 12px; }
+    h1 { font-size: 18px; margin: 0 0 4px; color: #fff; }
+    .sub { font-size: 12px; color: #94a3b8; margin-bottom: 12px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; background: #131922; padding: 10px; border-radius: 8px; border: 1px solid #1e293b; }
+    select, input, button { background: #1e293b; color: #fff; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
+    button { background: #2563eb; border: none; font-weight: 600; cursor: pointer; }
+    button.paused { background: #dc2626; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+    .card { background: #131922; padding: 10px; border-radius: 8px; border: 1px solid #1e293b; }
+    .card-label { font-size: 11px; color: #94a3b8; }
+    .card-val { font-size: 18px; font-weight: 700; color: #fff; margin-top: 2px; }
+    .table-wrap { overflow-x: auto; border-radius: 8px; border: 1px solid #1e293b; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; white-space: nowrap; }
+    th { background: #131922; color: #94a3b8; text-align: right; padding: 8px 10px; border-bottom: 1px solid #1e293b; }
+    th:nth-child(1), th:nth-child(2), th:nth-child(4) { text-align: left; }
+    td { padding: 8px 10px; border-bottom: 1px solid #1e293b; text-align: right; }
+    td:nth-child(1), td:nth-child(2), td:nth-child(4) { text-align: left; }
+    tr.pos { background: rgba(16, 185, 129, 0.14); }
+    .green { color: #34d399; font-weight: 600; }
+    .red { color: #f87171; }
+    .call { color: #38bdf8; font-weight: 600; }
+    .put { color: #fb923c; font-weight: 600; }
+    @media (max-width: 600px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  </style>
+</head>
+<body>
+  <h1>Options Cross Scanner</h1>
+  <div class="sub">Delta Exchange India vs Bybit — BTC, ETH &amp; XAUT Live Feed (No API Keys)</div>
+
+  <div class="controls">
+    <select id="assetFilter">
+      <option value="ALL">BTC + ETH + XAUT</option>
+      <option value="BTC">BTC Only</option>
+      <option value="ETH">ETH Only</option>
+      <option value="XAUT">XAUT Only</option>
+    </select>
+    <select id="cpFilter">
+      <option value="ALL">Calls + Puts</option>
+      <option value="Call">Calls Only</option>
+      <option value="Put">Puts Only</option>
+    </select>
+    <input type="number" id="minDiff" placeholder="Min Diff ($)" value="0" style="width:95px" />
+    <input type="number" id="minPct" placeholder="Min Diff (%)" value="0" style="width:95px" />
+    <label style="display:flex;align-items:center;gap:4px;font-size:12px;">
+      <input type="checkbox" id="onlyDearer" checked /> Bybit &gt; Delta only
+    </label>
+    <button id="pauseBtn">Pause</button>
+  </div>
+
+  <div class="stats">
+    <div class="card"><div class="card-label">Matched contracts</div><div class="card-val" id="statMatched">0</div></div>
+    <div class="card"><div class="card-label">Bybit dearer than Delta</div><div class="card-val" id="statDearer">0</div></div>
+    <div class="card"><div class="card-label">Best net edge (USD)</div><div class="card-val green" id="statBest">0.00</div></div>
+    <div class="card"><div class="card-label">Status / Refresh</div><div class="card-val" id="statStatus">Live</div></div>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Asset</th>
+          <th>Expiry</th>
+          <th>Strike</th>
+          <th>C/P</th>
+          <th>Delta Bid</th>
+          <th>Delta Ask (Qty)</th>
+          <th>Bybit Bid (Qty)</th>
+          <th>Bybit Ask</th>
+          <th>Diff $</th>
+          <th>Diff %</th>
+          <th>Net $</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    let allRows = [];
+    let paused = false;
+
+    const tbody = document.getElementById('tbody');
+    const pauseBtn = document.getElementById('pauseBtn');
+
+    pauseBtn.onclick = () => {
+      paused = !paused;
+      pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+      pauseBtn.classList.toggle('paused', paused);
+      document.getElementById('statStatus').textContent = paused ? 'Paused' : 'Live';
+    };
+
+    ['assetFilter', 'cpFilter', 'minDiff', 'minPct', 'onlyDearer'].forEach(id => {
+      document.getElementById(id).addEventListener('input', render);
+    });
+
+    async function fetchData() {
+      if (paused) return;
+      try {
+        document.getElementById('statStatus').textContent = 'Updating...';
+        const res = await fetch('/api/scan');
+        const data = await res.json();
+        allRows = data.rows || [];
+        document.getElementById('statMatched').textContent = data.matchedCount || 0;
+        document.getElementById('statStatus').textContent = new Date().toLocaleTimeString();
+        render();
+      } catch (e) {
+        document.getElementById('statStatus').textContent = 'Error';
+      }
+    }
+
+    function render() {
+      const asset = document.getElementById('assetFilter').value;
+      const cp = document.getElementById('cpFilter').value;
+      const minDiff = parseFloat(document.getElementById('minDiff').value) || -99999;
+      const minPct = parseFloat(document.getElementById('minPct').value) || -99999;
+      const onlyDearer = document.getElementById('onlyDearer').checked;
+
+      const dearerCount = allRows.filter(r => r.diffUsd > 0).length;
+      document.getElementById('statDearer').textContent = dearerCount;
+
+      const filtered = allRows
+        .filter(r => (asset === 'ALL' || r.asset === asset))
+        .filter(r => (cp === 'ALL' || r.cp === cp))
+        .filter(r => (!onlyDearer || r.diffUsd > 0))
+        .filter(r => r.diffUsd >= minDiff && r.diffPct >= minPct)
+        .sort((a, b) => b.diffUsd - a.diffUsd);
+
+      const bestNet = filtered.length ? Math.max(...filtered.map(r => r.netUsd)) : 0;
+      document.getElementById('statBest').textContent = bestNet.toFixed(2);
+
+      tbody.innerHTML = filtered.slice(0, 100).map(r => `
+        <tr class="${r.diffUsd > 0 ? 'pos' : ''}">
+          <td><strong>${r.asset}</strong></td>
+          <td>${r.expiry}</td>
+          <td>${r.strike.toLocaleString()}</td>
+          <td class="${r.cp === 'Call' ? 'call' : 'put'}">${r.cp}</td>
+          <td>${r.deltaBid.toFixed(2)}</td>
+          <td>${r.deltaAsk.toFixed(2)} <span style="color:#94a3b8;font-size:10px">(${r.deltaAskSize})</span></td>
+          <td>${r.bybitBid.toFixed(2)} <span style="color:#94a3b8;font-size:10px">(${r.bybitBidSize})</span></td>
+          <td>${r.bybitAsk.toFixed(2)}</td>
+          <td class="${r.diffUsd >= 0 ? 'green' : 'red'}">${r.diffUsd.toFixed(2)}</td>
+          <td class="${r.diffPct >= 0 ? 'green' : 'red'}">${r.diffPct.toFixed(2)}%</td>
+          <td class="${r.netUsd >= 0 ? 'green' : 'red'}">${r.netUsd.toFixed(2)}</td>
+        </tr>
+      `).join('');
+    }
+
+    fetchData();
+    setInterval(fetchData, 3000);
+  </script>
+</body>
+</html>
